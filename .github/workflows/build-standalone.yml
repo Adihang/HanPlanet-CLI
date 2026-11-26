@@ -85,6 +85,8 @@ jobs:
     name: Deploy to HDD
     needs: build
     runs-on: self-hosted
+    permissions:
+      actions: read
     timeout-minutes: 15
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: false
@@ -100,12 +102,18 @@ jobs:
         with:
           name: HanPlanet-CLI-macos-arm64
           path: /Volumes/HANPLANET_HDD/Hanplanet/HanPlanet-CLI
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
 
       - name: Download Windows artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: HanPlanet-CLI-windows-x64
           path: /Volumes/HANPLANET_HDD/Hanplanet/HanPlanet-CLI
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.run_id }}
 
       - name: Stamp HDD filenames
         shell: bash
