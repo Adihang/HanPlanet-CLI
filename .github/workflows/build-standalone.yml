@@ -97,23 +97,21 @@ jobs:
         shell: bash
         run: echo "value=$(date +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
 
-      - name: Download macOS artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: HanPlanet-CLI-macos-arm64
-          path: /Volumes/HANPLANET_HDD/Hanplanet/HanPlanet-CLI
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: ${{ github.run_id }}
-
-      - name: Download Windows artifact
-        uses: actions/download-artifact@v8
-        with:
-          name: HanPlanet-CLI-windows-x64
-          path: /Volumes/HANPLANET_HDD/Hanplanet/HanPlanet-CLI
-          github-token: ${{ github.token }}
-          repository: ${{ github.repository }}
-          run-id: ${{ github.run_id }}
+      - name: Download build artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          destination=/Volumes/HANPLANET_HDD/Hanplanet/HanPlanet-CLI
+          gh run download "$GITHUB_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name HanPlanet-CLI-macos-arm64 \
+            --dir "$destination"
+          gh run download "$GITHUB_RUN_ID" \
+            --repo "$GITHUB_REPOSITORY" \
+            --name HanPlanet-CLI-windows-x64 \
+            --dir "$destination"
 
       - name: Stamp HDD filenames
         shell: bash
