@@ -104,14 +104,18 @@ jobs:
         run: |
           set -euo pipefail
           destination=/Volumes/HANPLANET_HDD/Hanplanet/HanPlanet-CLI
+          staging="$RUNNER_TEMP/hanplanet-artifacts"
+          mkdir -p "$staging" "$destination"
           gh run download "$GITHUB_RUN_ID" \
             --repo "$GITHUB_REPOSITORY" \
             --name HanPlanet-CLI-macos-arm64 \
-            --dir "$destination"
+            --dir "$staging"
           gh run download "$GITHUB_RUN_ID" \
             --repo "$GITHUB_REPOSITORY" \
             --name HanPlanet-CLI-windows-x64 \
-            --dir "$destination"
+            --dir "$staging"
+          mv "$staging/HanPlanet-CLI-macos-arm64.zip" "$destination/"
+          mv "$staging/HanPlanet-CLI-windows-x64.zip" "$destination/"
 
       - name: Stamp HDD filenames
         shell: bash
