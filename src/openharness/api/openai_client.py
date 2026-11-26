@@ -217,8 +217,10 @@ def _convert_assistant_message(msg: ConversationMessage) -> dict[str, Any]:
         openai_msg["reasoning_content"] = ""
 
     if tool_uses:
-        openai_msg["tool_calls"] = [
-            {
+        # Gemini tool signatures must be sent back with their original call.
+        tool_calls: list[dict[str, Any]] = []
+        for tu in tool_uses:
+            call: dict[str, Any] = {
                 "id": tu.id,
                 "type": "function",
                 "function": {
@@ -226,8 +228,10 @@ def _convert_assistant_message(msg: ConversationMessage) -> dict[str, Any]:
                     "arguments": json.dumps(tu.input),
                 },
             }
-            for tu in tool_uses
-        ]
+            if tu.extra_content:
+                call["extra_content"] = tu.extra_content
+            tool_calls.append(call)
+        openai_msg["tool_calls"] = tool_calls
 
     return openai_msg
 
@@ -247,9 +251,25 @@ def _parse_assistant_response(response: Any) -> ConversationMessage:
                 id=tc.id,
                 name=tc.function.name,
                 input=_parse_tool_arguments(tc.function.arguments),
+                extra_content=_extract_tool_extra_content(tc),
             ))
 
     return ConversationMessage(role="assistant", content=content)
+
+
+def _extract_tool_extra_content(tc: Any) -> dict[str, Any] | None:
+    """Pull the OpenAI-compat ``extra_content`` off a tool call, if present.
+
+    Gemini surfaces its ``thought_signature`` here (``extra_content.google.
+    thought_signature``). The openai SDK exposes non-standard fields either as a
+    direct attribute or via ``model_extra``. Returns None when absent.
+    """
+    extra = getattr(tc, "extra_content", None)
+    if extra is None:
+        model_extra = getattr(tc, "model_extra", None)
+        if model_extra:
+            extra = model_extra.get("extra_content")
+    return extra if isinstance(extra, dict) else None
 
 
 def _normalize_openai_base_url(base_url: str | None) -> str | None:
@@ -360,6 +380,7 @@ class OpenAICompatibleClient:
         collected_content = ""
         collected_reasoning = ""
         collected_tool_calls: dict[int, dict[str, Any]] = {}
+        last_tool_idx: int | None = None
         finish_reason: str | None = None
         usage_data: dict[str, int] = {}
         # Buffer to strip inline <think>…</think> blocks across streaming chunks.
@@ -398,7 +419,21 @@ class OpenAICompatibleClient:
             # Accumulate tool calls
             if delta.tool_calls:
                 for tc_delta in delta.tool_calls:
-                    idx = tc_delta.index
+                    idx = getattr(tc_delta, "index", None)
+                    extra = _extract_tool_extra_content(tc_delta)
+                    if idx is None:
+                        # A trailing signature delta may omit the call index.
+                        if extra:
+                            call_id = getattr(tc_delta, "id", None)
+                            target_idx = (
+                                next((key for key, call in collected_tool_calls.items()
+                                      if call["id"] == call_id), None)
+                                if call_id else last_tool_idx
+                            )
+                            if target_idx is not None:
+                                collected_tool_calls[target_idx]["extra_content"] = extra
+                        continue
+                    last_tool_idx = idx
                     if idx not in collected_tool_calls:
                         collected_tool_calls[idx] = {
                             "id": tc_delta.id or "",
@@ -413,6 +448,8 @@ class OpenAICompatibleClient:
                             entry["name"] = tc_delta.function.name
                         if tc_delta.function.arguments:
                             entry["arguments"] += tc_delta.function.arguments
+                    if extra:
+                        entry["extra_content"] = extra
 
             # Usage in chunk (if provider sends it)
             if chunk.usage:
@@ -435,6 +472,7 @@ class OpenAICompatibleClient:
                 id=tc["id"],
                 name=tc["name"],
                 input=_parse_tool_arguments(tc["arguments"]),
+                extra_content=tc.get("extra_content"),
             ))
 
         final_message = ConversationMessage(role="assistant", content=content)

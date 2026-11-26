@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Iterable
 
@@ -28,6 +29,7 @@ def _build_skills_section(
     extra_skill_dirs: Iterable[str | Path] | None = None,
     extra_plugin_roots: Iterable[str | Path] | None = None,
     settings: Settings | None = None,
+    include_plugin_tools: bool = True,
 ) -> str | None:
     """Build a system prompt section listing available skills."""
     registry = load_skill_registry(
@@ -35,13 +37,12 @@ def _build_skills_section(
         extra_skill_dirs=extra_skill_dirs,
         extra_plugin_roots=extra_plugin_roots,
         settings=settings,
+        include_plugin_tools=include_plugin_tools,
     )
     skills = [skill for skill in registry.list_skills() if not skill.disable_model_invocation]
     if not skills:
         return None
 
-    # Determine which skills to preload (inject full content into the system prompt)
-    # (어떤 스킬을 시스템 프롬프트에 직접 주입할지 결정)
     preload_names: set[str] = set()
     if settings is not None:
         raw = getattr(settings, "preload_skills", None) or []
@@ -50,24 +51,29 @@ def _build_skills_section(
         else:
             preload_names = {n.strip() for n in raw if n.strip()}
 
-    # Skills that are NOT preloaded → listed for on-demand tool invocation
-    # (preload 대상이 아닌 스킬 → tool 호출로 온디맨드 로드)
     on_demand = [s for s in skills if s.name not in preload_names]
     preloaded = [s for s in skills if s.name in preload_names]
 
     sections: list[str] = []
 
     if on_demand:
+        first_name = json.dumps(
+            on_demand[0].command_name or on_demand[0].name,
+            ensure_ascii=False,
+        )
         lines = [
             "# Available Skills",
             "",
-            "The following skills are available via the `skill` tool. "
-            "When a user's request matches a skill, invoke it with `skill(name=\"<skill_name>\")` "
-            "to load detailed instructions before proceeding.",
+            "Load a relevant skill through the `skill` tool before following its instructions.",
+            f"Example: `skill(name={first_name})`.",
+            "Use `skill` as the tool name and pass the skill's name in the `name` argument.",
+            "User-invocable skills can also be run directly by the user as `/<skill-name>`.",
             "",
         ]
         for skill in on_demand:
-            lines.append(f"- **{skill.name}**: {skill.description}")
+            command_name = skill.command_name or skill.name
+            display = f" ({skill.display_name})" if skill.display_name else ""
+            lines.append(f"- **{command_name}**{display}: {skill.description}")
         sections.append("\n".join(lines))
 
     for skill in preloaded:
@@ -131,6 +137,7 @@ def build_runtime_system_prompt(
     extra_skill_dirs: Iterable[str | Path] | None = None,
     extra_plugin_roots: Iterable[str | Path] | None = None,
     include_project_memory: bool = True,
+    include_plugin_tools: bool = True,
 ) -> str:
     """Build the runtime system prompt with project instructions and memory."""
     if is_coordinator_mode():
@@ -160,6 +167,7 @@ def build_runtime_system_prompt(
         extra_skill_dirs=extra_skill_dirs,
         extra_plugin_roots=extra_plugin_roots,
         settings=settings,
+        include_plugin_tools=include_plugin_tools,
     )
     if skills_section and not is_coordinator_mode():
         sections.append(skills_section)

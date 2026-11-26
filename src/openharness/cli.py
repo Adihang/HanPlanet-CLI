@@ -432,7 +432,7 @@ def _build_dry_run_preview(
     auth = auth_status(settings)
     profile_name, profile = settings.resolve_profile()
 
-    plugins = load_plugins(settings, resolved_cwd)
+    plugins = load_plugins(settings, resolved_cwd, include_tools=False)
     plugin_commands = [
         command
         for plugin in plugins
@@ -441,7 +441,7 @@ def _build_dry_run_preview(
     ]
     command_registry = create_default_command_registry(plugin_commands=plugin_commands)
     command_match = command_registry.lookup(prompt) if prompt else None
-    skill_registry = load_skill_registry(resolved_cwd, settings=settings)
+    skill_registry = load_skill_registry(resolved_cwd, settings=settings, include_plugin_tools=False)
     skills = skill_registry.list_skills()
     mcp_servers = load_mcp_server_configs(settings, plugins)
     tool_registry = create_default_tool_registry()
@@ -476,6 +476,7 @@ def _build_dry_run_preview(
         settings,
         cwd=resolved_cwd,
         latest_user_prompt=prompt_seed,
+        include_plugin_tools=False,
     )
 
     command_entries = []
@@ -881,6 +882,40 @@ def plugin_uninstall(
     print(f"Uninstalled plugin: {name}")
 
 
+def _set_plugin_enabled(name: str, enabled: bool) -> None:
+    from openharness.config import load_settings, save_settings
+    from openharness.plugins import load_plugins
+
+    settings = load_settings()
+    plugins = load_plugins(settings, Path.cwd(), include_tools=False)
+    if not any(plugin.name == name for plugin in plugins):
+        typer.echo(
+            f"Plugin '{name}' is not installed. Run 'oh plugin list' to see available plugins.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    settings.enabled_plugins[name] = enabled
+    save_settings(settings)
+    action = "Enabled" if enabled else "Disabled"
+    print(f"{action} plugin '{name}'. Restart session to reload.")
+
+
+@plugin_app.command("enable")
+def plugin_enable(
+    name: str = typer.Argument(..., help="Plugin name to enable"),
+) -> None:
+    """Enable an installed plugin."""
+    _set_plugin_enabled(name, True)
+
+
+@plugin_app.command("disable")
+def plugin_disable(
+    name: str = typer.Argument(..., help="Plugin name to disable"),
+) -> None:
+    """Disable an installed plugin."""
+    _set_plugin_enabled(name, False)
+
+
 # ---- cron subcommands ----
 
 @cron_app.command("start")
@@ -907,11 +942,16 @@ def cron_stop() -> None:
 
 
 @cron_app.command("status")
-def cron_status_cmd() -> None:
+def cron_status_cmd(
+    json_output: bool = typer.Option(False, "--json", help="Output as a JSON object"),
+) -> None:
     """Show cron scheduler status and job summary."""
     from openharness.services.cron_scheduler import scheduler_status
 
     status = scheduler_status()
+    if json_output:
+        print(json.dumps(status, ensure_ascii=False, default=str))
+        return
     state = "running" if status["running"] else "stopped"
     print(f"Scheduler: {state}" + (f" (pid={status['pid']})" if status["pid"] else ""))
     print(f"Jobs:      {status['enabled_jobs']} enabled / {status['total_jobs']} total")
@@ -919,11 +959,16 @@ def cron_status_cmd() -> None:
 
 
 @cron_app.command("list")
-def cron_list_cmd() -> None:
+def cron_list_cmd(
+    json_output: bool = typer.Option(False, "--json", help="Output as a JSON array"),
+) -> None:
     """List all registered cron jobs with schedule and status."""
     from openharness.services.cron import load_cron_jobs
 
     jobs = load_cron_jobs()
+    if json_output:
+        print(json.dumps(jobs, ensure_ascii=False, default=str))
+        return
     if not jobs:
         print("No cron jobs configured.")
         return
@@ -970,11 +1015,15 @@ def cron_toggle_cmd(
 def cron_history_cmd(
     name: str | None = typer.Argument(None, help="Filter by job name"),
     limit: int = typer.Option(20, "--limit", "-n", help="Number of entries"),
+    json_output: bool = typer.Option(False, "--json", help="Output as a JSON array"),
 ) -> None:
     """Show cron execution history."""
     from openharness.services.cron_scheduler import load_history
 
     entries = load_history(limit=limit, job_name=name)
+    if json_output:
+        print(json.dumps(entries, ensure_ascii=False, default=str))
+        return
     if not entries:
         print("No execution history.")
         return
@@ -1011,12 +1060,28 @@ def cron_logs_cmd(
 @autopilot_app.command("status")
 def autopilot_status_cmd(
     cwd: str = typer.Option(str(Path.cwd()), "--cwd", help="Repository root"),
+    json_output: bool = typer.Option(False, "--json", help="Output as a JSON object"),
 ) -> None:
     """Show repo autopilot queue status."""
     from openharness.autopilot import RepoAutopilotStore
 
     store = RepoAutopilotStore(cwd)
     counts = store.stats()
+    next_card = store.pick_next_card()
+    if json_output:
+        payload = {
+            "counts": counts,
+            "next": (
+                {"id": next_card.id, "title": next_card.title, "score": next_card.score}
+                if next_card is not None
+                else None
+            ),
+            "registry": str(store.registry_path),
+            "journal": str(store.journal_path),
+            "context": str(store.context_path),
+        }
+        print(json.dumps(payload, ensure_ascii=False, default=str))
+        return
     print("Autopilot queue status:")
     for status_name in (
         "queued",
@@ -1034,7 +1099,6 @@ def autopilot_status_cmd(
         "superseded",
     ):
         print(f"  {status_name}: {counts.get(status_name, 0)}")
-    next_card = store.pick_next_card()
     if next_card is not None:
         print(f"  next: {next_card.id} {next_card.title} (score={next_card.score})")
     print(f"  registry: {store.registry_path}")
@@ -1046,12 +1110,33 @@ def autopilot_status_cmd(
 def autopilot_list_cmd(
     status: str | None = typer.Argument(None, help="Optional status filter"),
     cwd: str = typer.Option(str(Path.cwd()), "--cwd", help="Repository root"),
+    json_output: bool = typer.Option(False, "--json", help="Output as a JSON array"),
 ) -> None:
     """List repo autopilot cards."""
     from openharness.autopilot import RepoAutopilotStore
 
     store = RepoAutopilotStore(cwd)
     cards = store.list_cards(status=status) if status else store.list_cards()
+    if json_output:
+        print(
+            json.dumps(
+                [
+                    {
+                        "id": card.id,
+                        "status": card.status,
+                        "score": card.score,
+                        "title": card.title,
+                        "source_kind": card.source_kind,
+                        "source_ref": card.source_ref,
+                        "body": card.body,
+                    }
+                    for card in cards
+                ],
+                ensure_ascii=False,
+                default=str,
+            )
+        )
+        return
     if not cards:
         print("No autopilot cards.")
         return
@@ -2435,16 +2520,16 @@ def main(
     import asyncio
     import logging
 
-    if debug:
+    log_level = os.environ.get("OPENHARNESS_LOG_LEVEL")
+    if debug or log_level:
+        level = logging.DEBUG if debug else getattr(logging, log_level.upper(), logging.WARNING)
+        # HTTP and MCP dependencies can include request URLs in debug and info logs.
         logging.basicConfig(
-            level=logging.DEBUG,
+            level=max(level, logging.WARNING),
             format="%(asctime)s [%(name)s] %(levelname)s %(message)s",
             stream=sys.stderr,
         )
-        logging.getLogger("openharness").setLevel(logging.DEBUG)
-    elif os.environ.get("OPENHARNESS_LOG_LEVEL"):
-        lvl = getattr(logging, os.environ["OPENHARNESS_LOG_LEVEL"].upper(), logging.WARNING)
-        logging.basicConfig(level=lvl, format="%(asctime)s [%(name)s] %(levelname)s %(message)s", stream=sys.stderr)
+        logging.getLogger("openharness").setLevel(level)
 
     if dangerously_skip_permissions:
         permission_mode = "full_auto"
@@ -2546,6 +2631,7 @@ def main(
                 cwd=cwd,
                 model=session_data.get("model") or model,
                 backend_only=backend_only,
+                debug=debug,
                 base_url=base_url,
                 system_prompt=system_prompt,
                 api_key=api_key,
@@ -2604,6 +2690,7 @@ def main(
             model=model,
             max_turns=max_turns,
             backend_only=backend_only,
+            debug=debug,
             base_url=base_url,
             system_prompt=system_prompt,
             api_key=api_key,

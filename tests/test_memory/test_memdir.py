@@ -14,7 +14,11 @@ from openharness.memory import (
     remove_memory_entry,
 )
 from openharness.memory.scan import _parse_memory_file, scan_memory_files
-from openharness.memory.usage import find_stale_memory_candidates, load_usage_index, mark_memory_used
+from openharness.memory.usage import (
+    find_stale_memory_candidates,
+    load_usage_index,
+    mark_memory_used,
+)
 
 
 def test_memory_paths_are_stable(tmp_path: Path, monkeypatch):
@@ -90,6 +94,27 @@ def test_remove_memory_entry_soft_deletes_and_hides_entry(tmp_path: Path, monkey
     assert headers[0].disabled is True
 
 
+
+def test_memory_index_matches_exact_link_destinations(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("OPENHARNESS_DATA_DIR", str(tmp_path / "data"))
+
+    for case, titles in enumerate((("My Foo", "Foo"), ("Foo", "My Foo"))):
+        project_dir = tmp_path / f"repo-{case}"
+        project_dir.mkdir()
+        for title in titles:
+            add_memory_entry(project_dir, title, f"Unique contents for {title}")
+
+        entrypoint = get_memory_entrypoint(project_dir)
+        index = entrypoint.read_text(encoding="utf-8")
+        assert index.count("](foo.md)") == 1
+        assert index.count("](my_foo.md)") == 1
+
+        assert remove_memory_entry(project_dir, "foo") is True
+        index = entrypoint.read_text(encoding="utf-8")
+        assert "](foo.md)" not in index
+        assert index.count("](my_foo.md)") == 1
+
+
 def test_migrate_memory_backfills_schema(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("OPENHARNESS_DATA_DIR", str(tmp_path / "data"))
     project_dir = tmp_path / "repo"
@@ -116,6 +141,24 @@ def test_migrate_memory_backfills_schema(tmp_path: Path, monkeypatch):
 
     rerun = migrate_memory(project_dir, apply=False)
     assert rerun.changed == 0
+
+
+def test_invalid_utf8_memory_file_does_not_interrupt_scan_or_migration(
+    tmp_path: Path, monkeypatch,
+):
+    monkeypatch.setenv("OPENHARNESS_DATA_DIR", str(tmp_path / "data"))
+    project = tmp_path / "repo"
+    project.mkdir()
+    healthy = add_memory_entry(project, "Healthy Note", "A valid note.")
+    corrupt = get_project_memory_dir(project) / "corrupt.md"
+    corrupt.write_bytes(b"\xff\xfe")
+
+    assert [item.path for item in scan_memory_files(project)] == [healthy]
+
+    summary = migrate_memory(project, apply=False)
+    assert summary.scanned == 2
+    assert summary.failed == 1
+    assert summary.failed_files == ("corrupt.md",)
 
 
 def test_usage_index_marks_recalled_memories_and_stale_candidates(tmp_path: Path, monkeypatch):

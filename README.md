@@ -162,7 +162,7 @@ oh --dry-run -p "Explain this repository" --output-format json
 Dry-run is intentionally static:
 
 - It does **not** call the model
-- It does **not** execute tools or spawn subagents
+- It does **not** import plugin tool modules, execute tools, or spawn subagents
 - It does **not** connect to MCP servers
 - It **does** resolve settings, auth status, prompt assembly, skills, commands, tools, and obvious MCP config problems
 
@@ -464,6 +464,51 @@ OAuth 또는 API키 입력 완료 시 `~/.openharness/settings.json`에 저장�
 ```
 
 `active_profile`을 `"hanplanet"`으로 즉시 전환 (`use_profile` 호출).
+
+---
+
+### Upstream Features
+
+**Compatible with [claude-code plugins](https://github.com/anthropics/claude-code/tree/main/plugins)**. Tested with 12 official plugins:
+
+| Plugin | Type | What it does |
+|--------|------|-------------|
+| `commit-commands` | Commands | Git commit, push, PR workflows |
+| `security-guidance` | Hooks | Security warnings on file edits |
+| `hookify` | Commands + Agents | Create custom behavior hooks |
+| `feature-dev` | Commands | Feature development workflow |
+| `code-review` | Agents | Multi-agent PR review |
+| `pr-review-toolkit` | Agents | Specialized PR review agents |
+
+```bash
+# Manage plugins
+oh plugin list
+oh plugin install <source>
+oh plugin enable <name>
+oh plugin disable <name>
+```
+
+### 🤝 Ecosystem Workflows
+
+OpenHarness is useful as a lightweight harness layer around Claude-style tooling conventions:
+
+- **OpenClaw-oriented workflows** can reuse Markdown-first knowledge and command-driven collaboration patterns.
+- **Claude-style plugins and skills** stay portable because OpenHarness keeps those formats familiar.
+- **ClawTeam-style multi-agent work** maps well onto the built-in team, task, and background execution primitives.
+
+For concrete usage ideas instead of generic claims, see [`docs/SHOWCASE.md`](docs/SHOWCASE.md).
+
+### 🛡️ Permissions
+
+Multi-level safety with fine-grained control:
+
+| Mode | Behavior | Use Case |
+|------|----------|----------|
+| **Default** | Ask before write/execute | Daily development |
+| **Auto** | Allow everything | Sandboxed environments |
+| **Plan Mode** | Block all writes | Large refactors, review first |
+
+**Path-level rules** in `settings.json`:
 
 ---
 
